@@ -10,22 +10,22 @@ on:
 
 jobs:
   build:
-    runs-on: windows-2019
+    runs-on: windows-2025
     defaults:
       run:
         shell: bash
 
     steps:
     - name: Pull code from git
-      uses: actions/checkout@v3
+      uses: actions/checkout@v7
 
     - name: Setup MSBuild
-      uses: microsoft/setup-msbuild@v1.1
+      uses: microsoft/setup-msbuild@v3
         
-#    - name: Setup .NET
-#      uses: actions/setup-dotnet@v2
-#      with:
-#        dotnet-version: 5.0.x
+    - name: Setup .NET
+      uses: actions/setup-dotnet@v6
+      with:
+        dotnet-version: 10.0.x
 
     - name: Restore nuget packages
       run:  |
@@ -56,19 +56,19 @@ jobs:
         echo "GUI_VER=$((Get-Item -Path '_output\MediaTesterGui\MediaTesterGui.exe').VersionInfo.ProductVersion)" >> $Env:GITHUB_ENV
 
     - name: Create artifact - MediaTesterLib-v${{ env.LIB_VER }}
-      uses: actions/upload-artifact@v3
+      uses: actions/upload-artifact@v7
       with:
         name: MediaTesterLib-${{ env.LIB_VER }}
         path: _output/MediaTesterLib/*
 
     - name: Create artifact - MediaTesterCli-v${{ env.CLI_VER }}
-      uses: actions/upload-artifact@v3
+      uses: actions/upload-artifact@v7
       with:
         name: MediaTesterCli-${{ env.CLI_VER }}
         path: _output/MediaTesterCli/*
 
     - name: Create artifact - MediaTesterGui-v${{ env.GUI_VER }}
-      uses: actions/upload-artifact@v3
+      uses: actions/upload-artifact@v7
       with:
         name: MediaTesterGui-${{ env.GUI_VER }}
         path: _output/MediaTesterGui/*
