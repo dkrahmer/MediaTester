@@ -1,0 +1,94 @@
+name: Release Please
+
+on:
+  push:
+    branches:
+      - master
+
+permissions:
+  contents: write
+  pull-requests: write
+  issues: write
+
+# Release PRs are cheap to supersede, but publishing must not overlap.
+concurrency:
+  group: release-please
+  cancel-in-progress: false
+
+jobs:
+  release-please:
+    runs-on: ubuntu-latest
+    outputs:
+      releases_created: ${{ steps.release.outputs.releases_created }}
+      paths_released: ${{ steps.release.outputs.paths_released }}
+    steps:
+      - id: release
+        uses: googleapis/release-please-action@v5
+        with:
+          # A PAT or GitHub App token is needed if the release PR should trigger
+          # other workflows; the built-in token's events do not.
+          token: ${{ secrets.RELEASE_PLEASE_TOKEN || secrets.GITHUB_TOKEN }}
+
+  # Runs in the same workflow run, because releases created with GITHUB_TOKEN
+  # do not trigger separate workflows.
+  publish:
+    needs: release-please
+    if: needs.release-please.outputs.releases_created == 'true'
+    runs-on: windows-2025
+    defaults:
+      run:
+        shell: bash
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      NUGET_API_KEY: ${{ secrets.NUGET_API_KEY }}
+    steps:
+      - name: Check out released commit
+        uses: actions/checkout@v7
+
+      - name: Setup MSBuild
+        uses: microsoft/setup-msbuild@v3
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Restore nuget packages
+        run: ./build.sh --automation-mode --msbuild-path MSBuild.exe --restore
+
+      - name: Build
+        run: ./build.sh --automation-mode --msbuild-path MSBuild.exe --build
+
+      - name: Attach binaries to releases
+        run: |
+          set -euo pipefail
+          PATHS='${{ needs.release-please.outputs.paths_released }}'
+          echo "Released components: $PATHS"
+
+          version_of() {
+            sed -n 's:.*<Version>\(.*\)</Version>.*:\1:p' "$1" | head -1
+          }
+
+          if grep -q '"MediaTesterGui"' <<< "$PATHS"; then
+            tag="MediaTesterGui-v$(version_of MediaTesterGui/MediaTesterGui.csproj)"
+            # Renamed so the README's releases/latest/download/MediaTester.exe link keeps working.
+            gh release upload "$tag" "_output/MediaTesterGui/MediaTesterGui.exe#MediaTester.exe" --clobber
+            # The GUI is the primary product, so it must own the "latest" pointer.
+            gh release edit "$tag" --latest
+          fi
+
+          if grep -q '"MediaTesterCli"' <<< "$PATHS"; then
+            tag="MediaTesterCli-v$(version_of MediaTesterCli/MediaTesterCli.csproj)"
+            # The CLI assembly is also named MediaTester.exe; rename to avoid a name clash.
+            gh release upload "$tag" "_output/MediaTesterCli/MediaTester.exe#MediaTesterCli.exe" --clobber
+          fi
+
+      - name: Publish library to NuGet
+        if: env.NUGET_API_KEY != '' && contains(needs.release-please.outputs.paths_released, 'MediaTesterLib')
+        run: |
+          set -euo pipefail
+          dotnet pack MediaTesterLib/MediaTesterLib.csproj -c Release -o _output/nuget
+          dotnet nuget push _output/nuget/*.nupkg \
+            --api-key "$NUGET_API_KEY" \
+            --source https://api.nuget.org/v3/index.json \
+            --skip-duplicate

@@ -1,0 +1,43 @@
+{
+  "$schema": "https://raw.githubusercontent.com/googleapis/release-please/main/schemas/config.json",
+  "release-type": "simple",
+  "separate-pull-requests": true,
+  "include-component-in-tag": true,
+  "bootstrap-sha": "454ad6d6ee0dd5cbb712e97c4428e5595f1f559b",
+  "packages": {
+    "MediaTesterLib": {
+      "component": "MediaTesterLib",
+      "changelog-path": "MediaTesterLib/CHANGELOG.md",
+      "extra-files": [
+        {
+          "type": "xml",
+          "path": "MediaTesterLib/MediaTesterLib.csproj",
+          "xpath": "//Project/PropertyGroup/Version"
+        }
+      ]
+    },
+    "MediaTesterCli": {
+      "component": "MediaTesterCli",
+      "changelog-path": "MediaTesterCli/CHANGELOG.md",
+      "extra-files": [
+        {
+          "type": "xml",
+          "path": "MediaTesterCli/MediaTesterCli.csproj",
+          "xpath": "//Project/PropertyGroup/Version"
+        }
+      ]
+    },
+    "MediaTesterGui": {
+      "component": "MediaTesterGui",
+      "changelog-path": "MediaTesterGui/CHANGELOG.md",
+      "bump-minor-pre-major": true,
+      "extra-files": [
+        {
+          "type": "xml",
+          "path": "MediaTesterGui/MediaTesterGui.csproj",
+          "xpath": "//Project/PropertyGroup/Version"
+        }
+      ]
+    }
+  }
+}
