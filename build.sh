@@ -52,6 +52,28 @@ GetFirstFile()
 	return
 }
 
+FindMSBuild()
+{
+	# Ask the Visual Studio installer where MSBuild is, so any installed version
+	# is found instead of only the hardcoded Visual Studio 2019 locations.
+	local vswhere="/c/Program Files (x86)/Microsoft Visual Studio/Installer/vswhere.exe"
+	if [[ -f "$vswhere" ]]; then
+		local found
+		found=$("$vswhere" -latest -products '*' -requires Microsoft.Component.MSBuild -find 'MSBuild\**\Bin\MSBuild.exe' 2>/dev/null | head -1)
+		if [[ -n "$found" && -f "$found" ]]; then
+			echo "$found"
+			return
+		fi
+	fi
+
+	GetFirstFile \
+		"C:\Program Files\Microsoft Visual Studio\18\Community\MSBuild\Current\Bin\MSBuild.exe" \
+		"C:\Program Files\Microsoft Visual Studio\2022\Community\MSBuild\Current\Bin\MSBuild.exe" \
+		"C:\Program Files\Microsoft Visual Studio\2022\Professional\MSBuild\Current\Bin\MSBuild.exe" \
+		"C:\Program Files\Microsoft Visual Studio\2022\Enterprise\MSBuild\Current\Bin\MSBuild.exe" \
+		"C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\MSBuild\Current\Bin\MSBuild.exe"
+}
+
 Initialize()
 {
 	local progressName="Initialize"
@@ -59,38 +81,16 @@ Initialize()
 
 	SlnFile="MediaTester.sln"
 
-	if [[ "$IS_BUILD" == "true" ]] && [[ "$MSBuildPath" == "" ]]; then
-		# List of MSBuild paths. Preferred paths listed first.
-		MSBuildPath=$(GetFirstFile \
-					"C:\Program Files (x86)\Microsoft Visual Studio\2019\Professional\MSBuild\Current\Bin\MSBuild.exe" \
-					"C:\Program Files (x86)\Microsoft Visual Studio\2019\BuildTools\MSBuild\Current\Bin\MSBuild.exe" \
-					"C:\Program Files (x86)\Microsoft Visual Studio\2019\Community\MSBuild\Current\Bin\MSBuild.exe" \
-					)
+		if [[ "$IS_BUILD" == "true" ]] && [[ "$MSBuildPath" == "" ]]; then
+		MSBuildPath=$(FindMSBuild)
 
 		if [[ "${MSBuildPath}" == "" ]]; then
-			echo "Could not find MSBuild.exe in any expected paths."
-			echo "Ensure MS Build Tools or Visual Studio Professional is installed. (MSBuild 16.* required / VS2019)"
+			echo "Could not find MSBuild.exe."
+			echo "Install Visual Studio or the MSBuild build tools."
 			exit 1
 		fi
 
 		echo "Using MSBuild: ${MSBuildPath}"
-	fi
-
-	if [[ "$ENABLE_UNIT_TESTS" == "true" ]]; then
-		# List of \vstest.console.exe paths. Preferred paths listed first.
-		VsTestPath=$(GetFirstFile \
-					"C:\Program Files (x86)\Microsoft Visual Studio\2019\Professional\Common7\IDE\Extensions\TestPlatform\vstest.console.exe" \
-					"C:\Program Files (x86)\Microsoft Visual Studio\2019\BuildTools\Common7\IDE\Extensions\TestPlatform\vstest.console.exe" \
-					"C:\Program Files (x86)\Microsoft Visual Studio\2019\Community\Common7\IDE\Extensions\TestPlatform\vstest.console.exe" \
-					)
-
-		if [[ "${VsTestPath}" == "" ]]; then
-			echo "Could not find vstest.console.exe in any expected paths."
-			echo "Ensure MS Build Tools or Visual Studio is installed."
-			exit 1
-		fi
-
-		echo "Using VsTest: ${VsTestPath}"
 	fi
 
 	ProgressEnd "$progressName"
@@ -112,16 +112,11 @@ RunSolutionTarget()
 # main
 if [ $# -eq 0 ]; then
 	echo "No arguments provided!"
-	echo "  Use '--all --release' for production release build."
+	echo "  Use '--all' for a full clean restore and build."
 	echo "  Valid arguments:"
 	echo "    --all           Build all."
-	#echo "                    Unit tests will be run automatically."
-	#echo "    --test          Run unit tests without building."
-	#echo "                    Release build only."
-	#echo "                    Add '-framework' or '-core' for specific targets."
 	echo "    --no-clean      Skip the clean step before building."
 	echo "                    Unchanged projects will not be rebuilt."
-	#echo "    --no-test       Disable running any unit tests."
 	echo "    --no-ansi       Do not output ANSI color sequences."
 	echo "                    Useful for clean log output or non-ANSI terminals."
 	echo "    --log-file      Override default build output log file."
@@ -136,7 +131,6 @@ OUTPUT_DIRECTORY="_output/"
 mkdir -p "$OUTPUT_DIRECTORY"
 BUILD_LOG_FILE="${OUTPUT_DIRECTORY}build-output_${dateStr}.log"
 SHOW_EXTRA_INFO=true
-#ENABLE_UNIT_TESTS=true
 ENABLE_ANSI=true
 ENABLE_CLEAN=true
 ENABLE_LIST_OUTPUT=true
@@ -171,26 +165,6 @@ do
 			CLEAN=true
 			shift
 			;;
-		#--no-test)
-		#	ENABLE_UNIT_TESTS=false
-		#	shift
-		#	;;
-		#--test)
-		#	RUN_INITIALIZE=true
-		#	RUN_UNIT_TESTS_FRAMEWORK=true
-		#	RUN_UNIT_TESTS_CORE=true
-		#	shift
-		#	;;
-		#--test-framework)
-		#	RUN_INITIALIZE=true
-		#	RUN_UNIT_TESTS_FRAMEWORK=true
-		#	shift
-		#	;;
-		#--test-core)
-		#	RUN_INITIALIZE=true
-		#	RUN_UNIT_TESTS_CORE=true
-		#	shift
-		#	;;
 		--all)
 			RUN_INITIALIZE=true
 			LIST_OUTPUT=true
@@ -198,36 +172,11 @@ do
 			CLEAN=true
 			RESTORE=true
 			BUILD=true
-			#RUN_UNIT_TESTS_FRAMEWORK=true
-			#RUN_UNIT_TESTS_CORE=true
 			shift
 			;;
 		--log-file)
 			BUILD_LOG_FILE="$2"
 			shift 2
-			;;
-		--release)
-			GENERATE_DYNAMIC_VERSION=true
-			IS_RELEASE=true
-			shift
-			;;
-		--release-alpha)
-			IS_RELEASE=true
-			RELEASE_TYPE=alpha
-			shift
-			;;
-		--release-beta)
-			IS_RELEASE=true
-			RELEASE_TYPE=beta
-			shift
-			;;
-		--unrelease)
-			IS_UNRELEASE=true
-			shift
-			;;
-		--generate-dynamic-version)
-			GENERATE_DYNAMIC_VERSION=true
-			shift
 			;;
 		--no-clean)
 			ENABLE_CLEAN=false
@@ -235,6 +184,7 @@ do
 			;;
 		--no-list-output)
 			ENABLE_LIST_OUTPUT=false
+			shift
 			;;
 		--no-show-extra-info)
 			SHOW_EXTRA_INFO=false
@@ -294,19 +244,6 @@ fi
 		cp MediaTesterGui/bin/Release/net462/MediaTesterGui.exe ${OUTPUT_DIRECTORY}MediaTesterGui/
 		cp MediaTesterCli/bin/Release/net462/MediaTester.exe ${OUTPUT_DIRECTORY}MediaTesterCli/
 		cp MediaTesterLib/bin/Release/netstandard2.0/*.dll ${OUTPUT_DIRECTORY}MediaTesterLib/
-	fi
-
-	#if [[ "$ENABLE_UNIT_TESTS" == "true" ]]; then
-	#	if [[ "$RUN_UNIT_TESTS_FRAMEWORK" == "true" ]]; then
-	#		TestFramework
-	#	fi
-	#	if [[ "$RUN_UNIT_TESTS_CORE" == "true" ]]; then
-	#		TestCore
-	#	fi
-	#fi
-
-	if [[ "$IS_UNRELEASE" == "true" ]]; then
-		UnPrepareProjectsForRelease
 	fi
 
 	if [[ "${SHOW_EXTRA_INFO}" == "true" ]]; then
