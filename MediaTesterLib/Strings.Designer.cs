@@ -61,6 +61,15 @@ namespace KrahmerSoft.MediaTesterLib {
         }
         
         /// <summary>
+        ///   Looks up a localized string similar to A target directory is required..
+        /// </summary>
+        internal static string TestDirectoryRequired {
+            get {
+                return ResourceManager.GetString("TestDirectoryRequired", resourceCulture);
+            }
+        }
+        
+        /// <summary>
         ///   Looks up a localized string similar to Total bytes verified does not match total bytes written. Total Bytes Written: {TotalGeneratedTestFileBytes} ; Total Bytes Verified: {TotalBytesVerified}&quot;.
         /// </summary>
         internal static string TotalBytesVerifiedMismatch {
