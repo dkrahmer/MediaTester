@@ -129,6 +129,9 @@
   <data name="BeSureToDeleteTemporaryDirectory" xml:space="preserve">
     <value>Notice: Be sure to delete the temporary directory before using the media.</value>
   </data>
+  <data name="ButtonCancel" xml:space="preserve">
+    <value>&amp;Cancel</value>
+  </data>
   <data name="ButtonHelp" xml:space="preserve">
     <value>&amp;Help</value>
     <comment>Pop-up messagebox button text. Ampersand (&amp;) before the desired hotkey character. (About)</comment>
@@ -255,6 +258,12 @@ The system default will be used: {DefaultLanguageName}</value>
   </data>
   <data name="TotalReportedMediaSize" xml:space="preserve">
     <value>Total reported media size</value>
+  </data>
+  <data name="UnableToSaveOptions" xml:space="preserve">
+    <value>Unable to save options: {Message}</value>
+  </data>
+  <data name="UnableToSaveOptionsTitle" xml:space="preserve">
+    <value>Unable to save options</value>
   </data>
   <data name="VerifiedBlockByteIndex" xml:space="preserve">
     <value>Verified block {DataBlockIndex}. Byte index: {DataByteIndex}</value>

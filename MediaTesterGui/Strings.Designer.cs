@@ -97,6 +97,15 @@ namespace KrahmerSoft.MediaTesterGui {
         }
         
         /// <summary>
+        ///   Looks up a localized string similar to Cancel.
+        /// </summary>
+        internal static string ButtonCancel {
+            get {
+                return ResourceManager.GetString("ButtonCancel", resourceCulture);
+            }
+        }
+        
+        /// <summary>
         ///   Looks up a localized string similar to &amp;Help.
         /// </summary>
         internal static string ButtonHelp {
@@ -431,6 +440,24 @@ namespace KrahmerSoft.MediaTesterGui {
         internal static string TotalReportedMediaSize {
             get {
                 return ResourceManager.GetString("TotalReportedMediaSize", resourceCulture);
+            }
+        }
+        
+        /// <summary>
+        ///   Looks up a localized string similar to Unable to save options: {Message}.
+        /// </summary>
+        internal static string UnableToSaveOptions {
+            get {
+                return ResourceManager.GetString("UnableToSaveOptions", resourceCulture);
+            }
+        }
+        
+        /// <summary>
+        ///   Looks up a localized string similar to Unable to save options.
+        /// </summary>
+        internal static string UnableToSaveOptionsTitle {
+            get {
+                return ResourceManager.GetString("UnableToSaveOptionsTitle", resourceCulture);
             }
         }
         

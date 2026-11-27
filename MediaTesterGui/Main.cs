@@ -15,6 +15,8 @@ namespace KrahmerSoft.MediaTesterGui
 		private bool _isInitializing = false;
 		private MediaTester _mediaTester;
 		private Thread _mediaTesterThread;
+		private CancellationTokenSource _cancellation;
+		private bool _isTestRunning;
 		private const string PLACEHOLDER_VALUE = "---";
 		private const string TEST_RESULTS_FILENAME_DATETIME_FORMAT = "yyyy-MM-dd_HH-mm-ss";
 		private DateTime? _startDateTime;
@@ -144,9 +146,16 @@ namespace KrahmerSoft.MediaTesterGui
 			{
 				if (Directory.Exists(targetDirectory))
 				{
-					long lTargetAvailableBytes = MediaTester.GetAvailableBytes(targetDirectory, out long lTargetTotalBytes, actual: true);
-					targetTotalBytes = $"{lTargetTotalBytes:n0} {Strings.Bytes}";
-					targetAvailableBytes = $"{lTargetAvailableBytes:n0} {Strings.Bytes}";
+					try
+					{
+						long lTargetAvailableBytes = MediaTester.GetAvailableBytes(targetDirectory, out long lTargetTotalBytes, actual: true);
+						targetTotalBytes = $"{lTargetTotalBytes:n0} {Strings.Bytes}";
+						targetAvailableBytes = $"{lTargetAvailableBytes:n0} {Strings.Bytes}";
+					}
+					catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException || ex is ArgumentException)
+					{
+						// Network shares and mounted images do not always report their size.
+					}
 				}
 			}
 
@@ -162,7 +171,16 @@ namespace KrahmerSoft.MediaTesterGui
 		private void SaveOptions()
 		{
 			UpdateOptionsFromUi();
-			_mediaTesterOptions.Serialize();
+			try
+			{
+				_mediaTesterOptions.Serialize();
+			}
+			catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
+			{
+				LocalizedMessageBox.Show(this,
+					TokenText.Format(Strings.UnableToSaveOptions, "{Message}", ex.Message),
+					Strings.UnableToSaveOptionsTitle, MessageBoxButtons.OK, MessageBoxIcon.Exclamation);
+			}
 		}
 
 		private void DefaultOptionsButton_Click(object sender, EventArgs e)
@@ -171,33 +189,44 @@ namespace KrahmerSoft.MediaTesterGui
 			UpdateUiFromOptions();
 		}
 
-		private delegate void EnableControlsDelegate(bool enable);
 		private void EnableControls(bool enable = true)
 		{
-			if (TestOptionsGgroupBox.InvokeRequired)
+			RunOnUiThread(() =>
 			{
-				EnableControlsDelegate d = new EnableControlsDelegate(EnableControls);
-				Invoke(d, new object[] { enable });
+				UpdateTargetInformation();
+				UpdateStatus(0, 0);
+
+				TestOptionsGgroupBox.Enabled = enable;
+				RemoveTempDataFilesButton.Enabled = enable;
+				SaveOptionsButton.Enabled = enable;
+				DefaultOptionsButton.Enabled = enable;
+				WriteAndVerifyButton.Visible = enable;
+				VerifyOnlyButton.Visible = enable;
+				AbortButton.Visible = !enable;
+				AbortButton.Enabled = !enable;
+				ProgressBar.Enabled = !enable;
+
+				if (!enable)
+				{
+					WriteSpeedLabel.Text = PLACEHOLDER_VALUE;
+					ReadSpeedLabel.Text = PLACEHOLDER_VALUE;
+				}
+			});
+		}
+
+		/// <summary>
+		/// Runs the action on the UI thread. Control.InvokeRequired is unreliable before
+		/// the handle exists and Invoke blocks the worker, so this marshals asynchronously.
+		/// </summary>
+		private void RunOnUiThread(Action action)
+		{
+			if (IsHandleCreated && InvokeRequired)
+			{
+				BeginInvoke(action);
 				return;
 			}
 
-			UpdateTargetInformation();
-			UpdateStatus(0, 0);
-
-			TestOptionsGgroupBox.Enabled = enable;
-			RemoveTempDataFilesButton.Enabled = enable;
-			SaveOptionsButton.Enabled = enable;
-			DefaultOptionsButton.Enabled = enable;
-			WriteAndVerifyButton.Visible = enable;
-			VerifyOnlyButton.Visible = enable;
-			AbortButton.Visible = !enable;
-			ProgressBar.Enabled = !enable;
-
-			if (!enable)
-			{
-				WriteSpeedLabel.Text = PLACEHOLDER_VALUE;
-				ReadSpeedLabel.Text = PLACEHOLDER_VALUE;
-			}
+			action();
 		}
 
 		private void DisableControls()
@@ -213,8 +242,7 @@ namespace KrahmerSoft.MediaTesterGui
 			DisableControls();
 			SaveOptions();
 			InitializeMediaTester();
-			_mediaTesterThread = new Thread(new ThreadStart(RemoveTempDataFilesGui));
-			_mediaTesterThread.Start();
+			StartWorker(RemoveTempDataFilesGui);
 		}
 
 		private void WriteAndVerifyButton_Click(object sender, EventArgs e)
@@ -222,14 +250,13 @@ namespace KrahmerSoft.MediaTesterGui
 			if (!ValidateGui())
 				return;
 
-			if (MessageBox.Show(Strings.ContinueWithTest, Strings.StartTest, MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
+			if (LocalizedMessageBox.Show(this, Strings.ContinueWithTest, Strings.StartTest, MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
 				return;
 
 			DisableControls();
 			SaveOptions();
 			InitializeMediaTester();
-			_mediaTesterThread = new Thread(new ThreadStart(MediaTesterFullTest));
-			_mediaTesterThread.Start();
+			StartWorker(MediaTesterFullTest);
 		}
 
 		private void VerifyOnlyButton_Click(object sender, EventArgs e)
@@ -240,15 +267,14 @@ namespace KrahmerSoft.MediaTesterGui
 			DisableControls();
 			SaveOptions();
 			InitializeMediaTester();
-			_mediaTesterThread = new Thread(new ThreadStart(MediaTesterVerifyTestFiles));
-			_mediaTesterThread.Start();
+			StartWorker(MediaTesterVerifyTestFiles);
 		}
 
 		private bool ValidateGui()
 		{
 			if (string.IsNullOrWhiteSpace(TargetTextBox.Text) || !Directory.Exists(TargetTextBox.Text))
 			{
-				MessageBox.Show(Strings.TheSelectedTargetIsInvalid, Strings.InvalidTarget, MessageBoxButtons.OK, MessageBoxIcon.Exclamation);
+				LocalizedMessageBox.Show(this, Strings.TheSelectedTargetIsInvalid, Strings.InvalidTarget, MessageBoxButtons.OK, MessageBoxIcon.Exclamation);
 				return false;
 			}
 
@@ -257,47 +283,62 @@ namespace KrahmerSoft.MediaTesterGui
 
 		private void RemoveTempDataFilesGui()
 		{
-			try
-			{
-				RemoveTempDataFiles();
-			}
-			finally
-			{
-				ThreadCompleteEnableControls();
-			}
+			RemoveTempDataFiles();
 		}
 
 		private void RemoveTempDataFiles()
 		{
-			WriteLog(_mediaTester, $"Removing temp data files...");
+			WriteLog(_mediaTester, Strings.RemovingTempDataFiles);
 			int filesDeleted = _mediaTester.RemoveTempDataFiles();
-			WriteLog(_mediaTester, $"Removed {filesDeleted} temp data file{(filesDeleted == 1 ? string.Empty : "s")}.");
+			WriteLog(_mediaTester, (filesDeleted == 1 ? Strings.RemovedTempDataFile : Strings.RemovedTempDataFiles)
+				.Replace("{FilesDeleted}", TokenText.Count(filesDeleted)));
 		}
 
 		private void MediaTesterFullTest()
 		{
-			try
-			{
-				bool success = _mediaTester.FullTest();
-				LogTestCompletion(success);
-			}
-			finally
-			{
-				ThreadCompleteEnableControls();
-			}
+			bool success = _mediaTester.FullTest();
+			LogTestCompletion(success);
 		}
 
 		private void MediaTesterVerifyTestFiles()
 		{
-			try
+			bool success = _mediaTester.VerifyTestFiles();
+			LogTestCompletion(success);
+		}
+
+		private void StartWorker(Action action)
+		{
+			var cancellation = new CancellationTokenSource();
+			MediaTester mediaTester = _mediaTester;
+			_cancellation = cancellation;
+			mediaTester.CancellationToken = cancellation.Token;
+			_isTestRunning = true;
+
+			_mediaTesterThread = new Thread(() =>
 			{
-				bool success = _mediaTester.VerifyTestFiles();
-				LogTestCompletion(success);
-			}
-			finally
+				try
+				{
+					action();
+				}
+				catch (OperationCanceledException)
+				{
+					WriteLog(mediaTester, Strings.TheTestWasAborted);
+				}
+				catch (Exception ex)
+				{
+					foreach (Exception innerException in ex.Flatten())
+						WriteLog(mediaTester, $"{Strings.AnExceptionOccurredWhileTesting} {innerException.Message}");
+				}
+				finally
+				{
+					ThreadCompleteEnableControls();
+				}
+			})
 			{
-				ThreadCompleteEnableControls();
-			}
+				IsBackground = true,
+				Name = "MediaTester"
+			};
+			_mediaTesterThread.Start();
 		}
 
 		private void LogTestCompletion(bool success)
@@ -316,9 +357,9 @@ namespace KrahmerSoft.MediaTesterGui
 			if (success)
 			{
 				long lTargetAvailableBytes = MediaTester.GetAvailableBytes(_mediaTester.GetTestDirectory(), out long lTargetTotalBytes, actual: true);
-				WriteLog(_mediaTester, Strings.VerifiedXBytesOfXTotal
-					.Replace("{TotalBytesVerified}", $"{_mediaTester.TotalBytesVerified:n0}")
-					.Replace("{TargetTotalBytes}", $"{lTargetTotalBytes:n0}"));
+				WriteLog(_mediaTester, TokenText.Format(Strings.VerifiedXBytesOfXTotal,
+					"{TotalBytesVerified}", TokenText.Count(_mediaTester.TotalBytesVerified),
+					"{TargetTotalBytes}", TokenText.Count(lTargetTotalBytes)));
 				WriteLog(_mediaTester, Strings.MediaTestPassed);
 				// WriteLog(_mediaTester, $"Information: Not all bytes are directly testable because directory and filenames take up additional space on the media.");
 
@@ -329,9 +370,9 @@ namespace KrahmerSoft.MediaTesterGui
 			}
 			else
 			{
-				WriteLog(_mediaTester, Strings.MediaTestFailed
-					.Replace("{FirstFailingByteIndex}", $"{_mediaTester.FirstFailingByteIndex:n0}")
-					.Replace("{TotalBytesVerified}", $"{_mediaTester.TotalBytesVerified:n0}"));
+				WriteLog(_mediaTester, TokenText.Format(Strings.MediaTestFailed,
+					"{FirstFailingByteIndex}", TokenText.Count(_mediaTester.FirstFailingByteIndex),
+					"{TotalBytesVerified}", TokenText.Count(_mediaTester.TotalBytesVerified)));
 			}
 
 			if (_mediaTesterOptions.SaveTestResultsFileToMedia && (success || _mediaTesterOptions.RemoveTempDataFilesUponCompletion))
@@ -354,14 +395,21 @@ namespace KrahmerSoft.MediaTesterGui
 					}
 				}
 
-				if (enoughSpace)
+				if (!enoughSpace)
 				{
-					File.WriteAllText(testResultsFilePath, testResultsLog);
-					WriteLog(_mediaTester, $"{Strings.WroteTestResultsFile} '{testResultsFilePath}'");
+					WriteLog(_mediaTester, $"{Strings.NotEnoughFreeSpaceToWrite} '{testResultsFilePath}'");
 				}
 				else
 				{
-					WriteLog(_mediaTester, $"{Strings.NotEnoughFreeSpaceToWrite} '{testResultsFilePath}'");
+					try
+					{
+						File.WriteAllText(testResultsFilePath, testResultsLog);
+						WriteLog(_mediaTester, $"{Strings.WroteTestResultsFile} '{testResultsFilePath}'");
+					}
+					catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
+					{
+						WriteLog(_mediaTester, $"{Strings.AnExceptionOccurredWhileTesting} {ex.Message}");
+					}
 				}
 			}
 		}
@@ -387,8 +435,11 @@ namespace KrahmerSoft.MediaTesterGui
 
 		private void ThreadCompleteEnableControls()
 		{
+			_cancellation?.Dispose();
+			_cancellation = null;
 			_mediaTesterThread = null;
 			_mediaTester = null;
+			_isTestRunning = false;
 
 			EnableControls();
 		}
@@ -405,9 +456,9 @@ namespace KrahmerSoft.MediaTesterGui
 			}
 			else
 			{
-				WriteLog(_mediaTester, Strings.FailedWritingBlock
-					.Replace("{DataBlockIndex}", $"{absoluteDataBlockIndex:n0}")
-					.Replace("{DataByteIndex}", $"{absoluteDataByteIndex:n0}"));
+				WriteLog(_mediaTester, TokenText.Format(Strings.FailedWritingBlock,
+					"{DataBlockIndex}", TokenText.Count(absoluteDataBlockIndex),
+					"{DataByteIndex}", TokenText.Count(absoluteDataByteIndex)));
 			}
 		}
 
@@ -428,13 +479,17 @@ namespace KrahmerSoft.MediaTesterGui
 			{
 				if (isQuickTest)
 				{
-					string verifiedBlockByteIndex = Strings.VerifiedBlockByteIndex.Replace("{DataBlockIndex}", $"{absoluteDataBlockIndex:n0}").Replace("{DataByteIndex}", $"{absoluteDataByteIndex:n0}");
-					WriteLog(mediaTester, $"{(isQuickTest ? $"{Strings.QuickTest}: " : string.Empty)}{verifiedBlockByteIndex}");
+					string verifiedBlockByteIndex = TokenText.Format(Strings.VerifiedBlockByteIndex,
+						"{DataBlockIndex}", TokenText.Count(absoluteDataBlockIndex),
+						"{DataByteIndex}", TokenText.Count(absoluteDataByteIndex));
+					WriteLog(mediaTester, $"{Strings.QuickTest}: {verifiedBlockByteIndex}");
 				}
 			}
 			else
 			{
-				string failedBlockByteIndex = Strings.FailedBlockByteIndex.Replace("{DataBlockIndex}", $"{absoluteDataBlockIndex:n0}").Replace("{DataByteIndex}", $"{absoluteDataByteIndex:n0}");
+				string failedBlockByteIndex = TokenText.Format(Strings.FailedBlockByteIndex,
+					"{DataBlockIndex}", TokenText.Count(absoluteDataBlockIndex),
+					"{DataByteIndex}", TokenText.Count(absoluteDataByteIndex));
 				WriteLog(mediaTester, $"{(isQuickTest ? $"{Strings.QuickTest}: " : string.Empty)}{failedBlockByteIndex}");
 				if (isQuickTest)
 				{
@@ -450,47 +505,37 @@ namespace KrahmerSoft.MediaTesterGui
 
 		private void OnMediaTesterException(MediaTester mediaTester, Exception exception)
 		{
-			WriteLog(mediaTester, $"{exception.Message}");
-			if (exception.InnerException != null)
-			{
-				OnMediaTesterException(mediaTester, exception.InnerException);
-			}
+			foreach (Exception innerException in exception.Flatten())
+				WriteLog(mediaTester, innerException.Message);
 		}
 
-		private delegate void WriteLogDelegate(MediaTester mediaTester, string message);
 		private void WriteLog(MediaTester mediaTester, string message)
 		{
-			if (ActivityLogTextBox.InvokeRequired)
+			RunOnUiThread(() =>
 			{
-				WriteLogDelegate d = new WriteLogDelegate(WriteLog);
-				Invoke(d, new object[] { mediaTester, message });
-				return;
-			}
-
-			if (message == null)
-			{
-				ActivityLogTextBox.Text = string.Empty;
-			}
-			else
-			{
-				ActivityLogTextBox.AppendText((ActivityLogTextBox.Text.Length == 0 ? string.Empty : "\r\n") + message);
-			}
+				if (message == null)
+				{
+					ActivityLogTextBox.Clear();
+				}
+				else
+				{
+					ActivityLogTextBox.AppendText(message + Environment.NewLine);
+				}
+			});
 		}
 		private void ClearLog(object p1, object p2)
 		{
 			WriteLog(null, null);
 		}
 
-		private delegate void UpdateStatusDelegate(long readBytesPerSecond, long writeBytesPerSecond, long writeBytesRemaining, long readBytesRemaining, long verifyBytesPerSecond);
 		private void UpdateStatus(long readBytesPerSecond = -1, long writeBytesPerSecond = -1, long writeBytesRemaining = 0, long readBytesRemaining = 0, long verifyBytesPerSecond = 0)
 		{
+			RunOnUiThread(() => UpdateStatusUi(readBytesPerSecond, writeBytesPerSecond, writeBytesRemaining, readBytesRemaining, verifyBytesPerSecond));
+		}
+
+		private void UpdateStatusUi(long readBytesPerSecond, long writeBytesPerSecond, long writeBytesRemaining, long readBytesRemaining, long verifyBytesPerSecond)
+		{
 			const decimal EstimatedReadVsWriteSpeedRatio = 2M;
-			if (ActivityLogTextBox.InvokeRequired)
-			{
-				UpdateStatusDelegate d = new UpdateStatusDelegate(UpdateStatus);
-				Invoke(d, new object[] { readBytesPerSecond, writeBytesPerSecond, writeBytesRemaining, readBytesRemaining, verifyBytesPerSecond });
-				return;
-			}
 
 			UpdateSpeedAverage(readBytesPerSecond, writeBytesPerSecond);
 
@@ -574,14 +619,10 @@ namespace KrahmerSoft.MediaTesterGui
 
 		private void AbortButton_Click(object sender, EventArgs e)
 		{
-			try
-			{
-				_mediaTesterThread?.Abort();
-				_startDateTime = null;
-			}
-			catch //(Exception ex)
-			{
-			}
+			// Ask the worker to stop at the next data block instead of aborting its thread.
+			AbortButton.Enabled = false;
+			_cancellation?.Cancel();
+			_startDateTime = null;
 		}
 
 		private void AboutButton_Click(object sender, EventArgs e)
@@ -611,7 +652,7 @@ namespace KrahmerSoft.MediaTesterGui
 				$"along with this program.  If not, see <http://www.gnu.org/licenses/>."
 			);
 
-			MessageBox.Show(aboutMessage, "About MediaTester", MessageBoxButtons.OK, MessageBoxIcon.None, MessageBoxDefaultButton.Button1, 0, "https://github.com/dkrahmer/MediaTester/releases");
+			LocalizedMessageBox.Show(this, aboutMessage, "About MediaTester");
 		}
 
 		private void Main_Load(object sender, EventArgs e)
@@ -620,11 +661,13 @@ namespace KrahmerSoft.MediaTesterGui
 		}
 		private void Main_FormClosing(object sender, FormClosingEventArgs e)
 		{
-			try
-			{
-				_mediaTesterThread?.Abort();
-			}
-			catch { }
+			if (!_isTestRunning)
+				return;
+
+			_cancellation?.Cancel();
+			// Give the worker a moment to close its file handles. It runs in the
+			// background, so closing does not hang if it needs longer than this.
+			_mediaTesterThread?.Join(TimeSpan.FromSeconds(2));
 		}
 
 		private void LanguageComboBox_SelectedValueChanged(object sender, EventArgs e)
@@ -641,7 +684,7 @@ namespace KrahmerSoft.MediaTesterGui
 				+ $"\n\n{Strings.ChangeLanguageRestartDetails}";
 			string changeLanguageRestart = Strings.ResourceManager.GetString(nameof(Strings.ChangeLanguageRestart), requestedCulture);
 
-			if (MessageBox.Show(changeLanguageRestartDetails, changeLanguageRestart, MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes)
+			if (			LocalizedMessageBox.Show(this, changeLanguageRestartDetails, changeLanguageRestart, MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes)
 			{
 				_mediaTesterOptions.LanguageCode = languageCode;
 
