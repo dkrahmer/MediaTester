@@ -1,44 +1,36 @@
-﻿using KrahmerSoft.MediaTesterLib;
+using KrahmerSoft.MediaTesterLib;
 using System;
-using System.IO;
 using System.Reflection;
-using System.Runtime.InteropServices;
+using System.Threading;
 
 namespace KrahmerSoft.MediaTesterCli
 {
-	internal class Program
+	internal static class Program
 	{
-		private static void Main(string[] args)
+		private const int ExitCodeSuccess = 0;
+		private const int ExitCodeTestFailed = 1;
+		private const int ExitCodeUsageError = 2;
+		private const int ExitCodeInterrupted = 130;
+
+		private static int Main(string[] args)
 		{
-			string testDirectory = null;
-			if (args == null || args.Length < 1)
-			{
-				while (string.IsNullOrEmpty(testDirectory))
-				{
-					Console.WriteLine();
-					Console.WriteLine($"MediaTester CLI v{Assembly.GetEntryAssembly().GetName().Version} (lib v{Assembly.GetAssembly(typeof(MediaTester)).GetName().Version})");
-					Console.WriteLine();
-					Console.Write($"{Strings.EnterPathToTest}: ");
-					testDirectory = Console.ReadLine();
-				}
+			bool interactive = args == null || args.Length == 0;
+			string testDirectory = interactive ? PromptForTestDirectory() : args[0];
 
-				if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
-				{
-					if (testDirectory.IndexOf(@":\") == 1)
-					{
-						testDirectory = Path.Combine(testDirectory.Substring(0, 1).ToUpper() + @":\", MediaTester.TempSubDirectoryName);
-					}
-				}
-			}
-			else
+			if (string.IsNullOrWhiteSpace(testDirectory))
 			{
-				testDirectory = args[0];
+				Console.Error.WriteLine($"Usage: {Assembly.GetEntryAssembly().GetName().Name} <test directory>");
+				return ExitCodeUsageError;
 			}
 
-			testDirectory = testDirectory.TrimEnd('\\').TrimEnd('/');
-			if (!testDirectory.EndsWith(MediaTester.TempSubDirectoryName))
+			try
 			{
-				testDirectory = Path.Combine(testDirectory, MediaTester.TempSubDirectoryName);
+				testDirectory = MediaTester.NormalizeTestDirectory(testDirectory);
+			}
+			catch (ArgumentException ex)
+			{
+				Console.Error.WriteLine(ex.Message);
+				return ExitCodeUsageError;
 			}
 
 			Console.WriteLine();
@@ -48,32 +40,78 @@ namespace KrahmerSoft.MediaTesterCli
 			Console.WriteLine($"{Strings.WritingTempFilesTo}: {testDirectory}...");
 			Console.WriteLine();
 
-			var mediaTester = new MediaTester(testDirectory)
-			{
-			};
-
+			var mediaTester = new MediaTester(testDirectory);
 			mediaTester.AfterWriteBlock += AfterWriteBlock;
 			mediaTester.AfterQuickTest += AfterQuickTest;
 			mediaTester.AfterVerifyBlock += AfterVerifyBlock;
 			mediaTester.OnException += OnMediaTesterException;
 
-			bool result = mediaTester.FullTest();
+			bool result;
+			using (var cancellation = new CancellationTokenSource())
+			{
+				ConsoleCancelEventHandler cancelHandler = (sender, e) =>
+				{
+					e.Cancel = true; // Let the library stop at the next block instead of killing the process
+					cancellation.Cancel();
+				};
 
+				Console.CancelKeyPress += cancelHandler;
+				mediaTester.CancellationToken = cancellation.Token;
+				try
+				{
+					result = mediaTester.FullTest();
+				}
+				catch (OperationCanceledException)
+				{
+					Console.WriteLine();
+					Console.WriteLine(Strings.TheTestWasAborted);
+					return ExitCodeInterrupted;
+				}
+				finally
+				{
+					Console.CancelKeyPress -= cancelHandler;
+				}
+			}
+
+			PrintSummary(mediaTester, result);
+
+			if (interactive)
+			{
+				Console.WriteLine();
+				Console.WriteLine(Strings.PressEnterToContinue);
+				Console.ReadLine();
+			}
+
+			return result ? ExitCodeSuccess : ExitCodeTestFailed;
+		}
+
+		private static string PromptForTestDirectory()
+		{
+			Console.WriteLine();
+			Console.WriteLine($"MediaTester CLI v{Assembly.GetEntryAssembly().GetName().Version} (lib v{Assembly.GetAssembly(typeof(MediaTester)).GetName().Version})");
+			Console.WriteLine();
+			Console.Write($"{Strings.EnterPathToTest}: ");
+
+			return Console.ReadLine();
+		}
+
+		private static void PrintSummary(MediaTester mediaTester, bool result)
+		{
 			Console.WriteLine();
 			Console.WriteLine(Strings.MediaTestSummary);
 			Console.WriteLine("------------------------------------------------");
 			Console.WriteLine($"{Strings.Result}: {(result ? Strings.Pass : Strings.Fail)}");
 			Console.WriteLine($"{Strings.TempFilePath}: {mediaTester.Options.TestDirectory}");
-			Console.WriteLine($"{Strings.TotalBytesAttempted}: {mediaTester.Options.MaxBytesToTest:n0}");
+			Console.WriteLine($"{Strings.TotalBytesAttempted}: {TokenText.Count(mediaTester.Options.MaxBytesToTest)}");
 
 			if (!mediaTester.Options.StopProcessingOnFailure || mediaTester.TotalBytesVerified > 0)
-				Console.WriteLine($"{Strings.VerifiedBytes}: {mediaTester.TotalBytesVerified:n0}");
+				Console.WriteLine($"{Strings.VerifiedBytes}: {TokenText.Count(mediaTester.TotalBytesVerified)}");
 
 			if (!mediaTester.Options.StopProcessingOnFailure || mediaTester.TotalBytesFailed > 0)
-				Console.WriteLine($"{Strings.FailedBytes}: {mediaTester.TotalBytesFailed:n0}");
+				Console.WriteLine($"{Strings.FailedBytes}: {TokenText.Count(mediaTester.TotalBytesFailed)}");
 
-			if (mediaTester.FirstFailingByteIndex > 0)
-				Console.WriteLine($"{Strings.FirstFailingByteIndex}: {mediaTester.FirstFailingByteIndex:n0}{(mediaTester.Options.QuickFirstFailingByteMethod ? $" ({Strings.QuickMethod})" : string.Empty)}");
+			if (mediaTester.FirstFailingByteIndex >= 0)
+				Console.WriteLine($"{Strings.FirstFailingByteIndex}: {TokenText.Count(mediaTester.FirstFailingByteIndex)}{(mediaTester.Options.QuickFirstFailingByteMethod ? $" ({Strings.QuickMethod})" : string.Empty)}");
 
 			if (!result)
 			{
@@ -89,52 +127,59 @@ namespace KrahmerSoft.MediaTesterCli
 					Console.WriteLine();
 				}
 			}
-
-			Console.WriteLine();
-			Console.WriteLine(Strings.PressEnterToContinue);
-			Console.ReadLine();
 		}
 
 		private static void AfterWriteBlock(MediaTester mediaTester, long absoluteDataBlockIndex, long absoluteDataByteIndex, string testFilePath, long writeBytesPerSecond, int bytesWritten, int bytesFailedWrite)
 		{
-			string byteIndex = Strings.ByteIndexOfTotal.Replace("{DataByteIndex}", $"{absoluteDataByteIndex:n0}").Replace("{MaxBytesToTest}", $"{mediaTester.Options.MaxBytesToTest:n0}");
+			string byteIndex = FormatByteIndex(mediaTester, absoluteDataByteIndex);
+			string percent = TokenText.Percent(mediaTester.ProgressPercent);
+
 			if (bytesFailedWrite == 0)
 			{
-				WriteLog(mediaTester, $"{Strings.SuccessfullyWroteBlock.Replace("{DataBlockIndex}", $"{absoluteDataBlockIndex:n0}")}. {byteIndex} {writeBytesPerSecond:n0} {Strings.BytesPerSecond} ({mediaTester.ProgressPercent:n2}%)");
+				string wroteBlock = TokenText.Format(Strings.SuccessfullyWroteBlock, "{DataBlockIndex}", TokenText.Count(absoluteDataBlockIndex));
+				WriteLog(mediaTester, $"{wroteBlock}. {byteIndex} {TokenText.Count(writeBytesPerSecond)} {Strings.BytesPerSecond} ({percent}%)");
 			}
 			else
 			{
-				WriteLog(mediaTester, $"{Strings.FailedWritingBlock.Replace("{DataBlockIndex}", $"{absoluteDataBlockIndex:n0}")} {byteIndex} ({mediaTester.ProgressPercent:n2}%)");
+				string failedBlock = TokenText.Format(Strings.FailedWritingBlock, "{DataBlockIndex}", TokenText.Count(absoluteDataBlockIndex));
+				WriteLog(mediaTester, $"{failedBlock} {byteIndex} ({percent}%)");
 			}
 		}
 
 		private static void AfterVerifyBlock(MediaTester mediaTester, long absoluteDataBlockIndex, long absoluteDataByteIndex, string testFilePath, long readBytesPerSecond, int bytesVerified, int bytesFailed, long verifyBytesPerSecond)
 		{
-			AfterVerifyBlock(mediaTester, absoluteDataBlockIndex, absoluteDataByteIndex, testFilePath, readBytesPerSecond, bytesVerified, bytesFailed, verifyBytesPerSecond, false);
+			WriteVerifyLog(mediaTester, absoluteDataBlockIndex, absoluteDataByteIndex, readBytesPerSecond, bytesFailed, false);
 		}
 
-		private static void AfterVerifyBlock(MediaTester mediaTester, long absoluteDataBlockIndex, long absoluteDataByteIndex, string testFilePathlong, long readBytesPerSecond, int bytesVerified, int bytesFailed, long verifyBytesPerSecond, bool isQuickTest = false)
+		private static void AfterQuickTest(MediaTester mediaTester, long absoluteDataBlockIndex, long absoluteDataByteIndex, string testFilePath, long readBytesPerSecond, int bytesVerified, int bytesFailed, long verifyBytesPerSecond)
 		{
-			string message = string.Concat((bytesFailed == 0 ? (isQuickTest ? Strings.VerifiedQuickTestBlock : Strings.VerifiedBlock) : (isQuickTest ? Strings.FailedQuickTestBlock : Strings.FailedBlock))
-					.Replace("{DataBlockIndex}", $"{absoluteDataBlockIndex:n0}")
-				, " ", Strings.ByteIndexOfTotal.Replace("{DataByteIndex}", $"{absoluteDataByteIndex:n0}").Replace("{MaxBytesToTest}", $"{mediaTester.Options.MaxBytesToTest:n0}")
-				, " ", $"{(isQuickTest ? string.Empty : $"{readBytesPerSecond:n0} {Strings.BytesPerSecond} ")}({mediaTester.ProgressPercent:n2}%)");
-
-			WriteLog(mediaTester, message);
+			WriteVerifyLog(mediaTester, absoluteDataBlockIndex, absoluteDataByteIndex, readBytesPerSecond, bytesFailed, true);
 		}
 
-		private static void AfterQuickTest(MediaTester mediaTester, long absoluteDataBlockIndex, long absoluteDataByteIndex, string testFilePathlong, long readBytesPerSecond, int bytesVerified, int bytesFailed, long verifyBytesPerSecond)
+		private static void WriteVerifyLog(MediaTester mediaTester, long absoluteDataBlockIndex, long absoluteDataByteIndex, long readBytesPerSecond, int bytesFailed, bool isQuickTest)
 		{
-			AfterVerifyBlock(mediaTester, absoluteDataBlockIndex, absoluteDataByteIndex, testFilePathlong, readBytesPerSecond, bytesVerified, bytesFailed, verifyBytesPerSecond, true);
+			string blockMessage = TokenText.Format(
+				bytesFailed == 0
+					? (isQuickTest ? Strings.VerifiedQuickTestBlock : Strings.VerifiedBlock)
+					: (isQuickTest ? Strings.FailedQuickTestBlock : Strings.FailedBlock),
+				"{DataBlockIndex}", TokenText.Count(absoluteDataBlockIndex));
+
+			string speed = isQuickTest ? string.Empty : $"{TokenText.Count(readBytesPerSecond)} {Strings.BytesPerSecond} ";
+
+			WriteLog(mediaTester, $"{blockMessage} {FormatByteIndex(mediaTester, absoluteDataByteIndex)} {speed}({TokenText.Percent(mediaTester.ProgressPercent)}%)");
+		}
+
+		private static string FormatByteIndex(MediaTester mediaTester, long absoluteDataByteIndex)
+		{
+			return TokenText.Format(Strings.ByteIndexOfTotal,
+				"{DataByteIndex}", TokenText.Count(absoluteDataByteIndex),
+				"{MaxBytesToTest}", TokenText.Count(mediaTester.Options.MaxBytesToTest));
 		}
 
 		private static void OnMediaTesterException(MediaTester mediaTester, Exception exception)
 		{
-			WriteLog(mediaTester, $"{exception.Message}");
-			if (exception.InnerException != null)
-			{
-				OnMediaTesterException(mediaTester, exception.InnerException);
-			}
+			foreach (Exception innerException in exception.Flatten())
+				WriteLog(mediaTester, innerException.Message);
 		}
 
 		private static void WriteLog(MediaTester mediaTester, string message)

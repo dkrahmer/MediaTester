@@ -259,6 +259,15 @@ namespace KrahmerSoft.MediaTesterCli {
         }
         
         /// <summary>
+        ///   Looks up a localized string similar to The test was aborted by the user.
+        /// </summary>
+        internal static string TheTestWasAborted {
+            get {
+                return ResourceManager.GetString("TheTestWasAborted", resourceCulture);
+            }
+        }
+        
+        /// <summary>
         ///   Looks up a localized string similar to Total bytes attempted.
         /// </summary>
         internal static string TotalBytesAttempted {

@@ -183,6 +183,9 @@
   <data name="TempFilePath" xml:space="preserve">
     <value>Temp File Path</value>
   </data>
+  <data name="TheTestWasAborted" xml:space="preserve">
+    <value>The test was aborted by the user.</value>
+  </data>
   <data name="TotalBytesAttempted" xml:space="preserve">
     <value>Total bytes attempted</value>
   </data>
