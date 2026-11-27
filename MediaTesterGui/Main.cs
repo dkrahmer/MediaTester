@@ -16,7 +16,8 @@ namespace KrahmerSoft.MediaTesterGui
 		private MediaTester _mediaTester;
 		private Thread _mediaTesterThread;
 		private CancellationTokenSource _cancellation;
-		private bool _isTestRunning;
+		private volatile bool _isTestRunning;
+		private readonly int _uiThreadId = Thread.CurrentThread.ManagedThreadId;
 		private const string PLACEHOLDER_VALUE = "---";
 		private const string TEST_RESULTS_FILENAME_DATETIME_FORMAT = "yyyy-MM-dd_HH-mm-ss";
 		private DateTime? _startDateTime;
@@ -220,13 +221,25 @@ namespace KrahmerSoft.MediaTesterGui
 		/// </summary>
 		private void RunOnUiThread(Action action)
 		{
-			if (IsHandleCreated && InvokeRequired)
+			if (Thread.CurrentThread.ManagedThreadId == _uiThreadId)
 			{
-				BeginInvoke(action);
+				// Already on the UI thread. Nothing to update once the window is gone.
+				if (!IsDisposed && !Disposing)
+					action();
 				return;
 			}
 
-			action();
+			if (!IsHandleCreated || IsDisposed || Disposing)
+				return; // A worker can still be finishing after the window closed.
+
+			try
+			{
+				BeginInvoke(action);
+			}
+			catch (InvalidOperationException)
+			{
+				// The handle was destroyed between the check and the call (ObjectDisposedException included).
+			}
 		}
 
 		private void DisableControls()
@@ -621,7 +634,14 @@ namespace KrahmerSoft.MediaTesterGui
 		{
 			// Ask the worker to stop at the next data block instead of aborting its thread.
 			AbortButton.Enabled = false;
-			_cancellation?.Cancel();
+			try
+			{
+				_cancellation?.Cancel();
+			}
+			catch (ObjectDisposedException)
+			{
+				// The run finished between the click and the cancel.
+			}
 			_startDateTime = null;
 		}
 
@@ -684,7 +704,7 @@ namespace KrahmerSoft.MediaTesterGui
 				+ $"\n\n{Strings.ChangeLanguageRestartDetails}";
 			string changeLanguageRestart = Strings.ResourceManager.GetString(nameof(Strings.ChangeLanguageRestart), requestedCulture);
 
-			if (			LocalizedMessageBox.Show(this, changeLanguageRestartDetails, changeLanguageRestart, MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes)
+			if (LocalizedMessageBox.Show(this, changeLanguageRestartDetails, changeLanguageRestart, MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes)
 			{
 				_mediaTesterOptions.LanguageCode = languageCode;
 
