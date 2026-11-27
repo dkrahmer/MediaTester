@@ -88,6 +88,15 @@ namespace KrahmerSoft.MediaTesterLib {
         }
         
         /// <summary>
+        ///   Looks up a localized string similar to Unable to read block from file &apos;{testFilePath}&apos;..
+        /// </summary>
+        internal static string UnableToReadFileBlock {
+            get {
+                return ResourceManager.GetString("UnableToReadFileBlock", resourceCulture);
+            }
+        }
+        
+        /// <summary>
         ///   Looks up a localized string similar to Unable to write block to file &apos;{testFilePath}&apos;..
         /// </summary>
         internal static string UnableToWriteBlockToFile {

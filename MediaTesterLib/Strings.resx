@@ -126,6 +126,9 @@
   <data name="UnableToOpenFileForWriting" xml:space="preserve">
     <value>Unable to open file '{testFilePath}' for writing.</value>
   </data>
+  <data name="UnableToReadFileBlock" xml:space="preserve">
+    <value>Unable to read block from file '{testFilePath}'.</value>
+  </data>
   <data name="UnableToWriteBlockToFile" xml:space="preserve">
     <value>Unable to write block to file '{testFilePath}'.</value>
   </data>

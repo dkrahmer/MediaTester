@@ -63,12 +63,19 @@ namespace KrahmerSoft.MediaTesterLib
 			return totalBytes;
 		}
 
-		public decimal ProgressPercent { get; protected set; }
+		private readonly object _stateLock = new object();
+		private decimal _progressPercent;
+
+		public decimal ProgressPercent
+		{
+			get { lock (_stateLock) { return _progressPercent; } }
+			protected set { lock (_stateLock) { _progressPercent = value; } }
+		}
 		public long TotalBytesWritten { get; protected set; }
 		public long TotalBytesVerified { get; protected set; }
 		public long TotalBytesFailed { get; protected set; }
 		public long TotalGeneratedTestFileBytes { get; protected set; }
-		public decimal FirstFailingByteIndex { get; protected set; } = -1;
+		public long FirstFailingByteIndex { get; protected set; } = -1;
 
 		public MediaTester(Options options)
 		{
@@ -82,31 +89,36 @@ namespace KrahmerSoft.MediaTesterLib
 
 		public bool FullTest()
 		{
-			bool success;
 			_isBatchMode = true;
 
-			success = GenerateTestFiles();
-			if (Options.StopProcessingOnFailure && !success && Options.QuickFirstFailingByteMethod)
-				return success;
-
-			success = VerifyTestFiles();
-			if (Options.StopProcessingOnFailure && !success)
-				return success;
-
-			if (TotalGeneratedTestFileBytes != TotalBytesVerified)
+			try
 			{
-				success = false;
-				IsSuccess &= false;
-				string message = Strings.TotalBytesVerifiedMismatch
-					.Replace("{TotalGeneratedTestFileBytes}", $"{TotalGeneratedTestFileBytes:n0}")
-					.Replace("{TotalBytesVerified}", $"{TotalBytesVerified:n0}");
-				OnException(this, new Exception(message));
-			}
-			if (Options.StopProcessingOnFailure && !success)
-				return success;
+				bool success = GenerateTestFiles();
+				if (Options.StopProcessingOnFailure && !success && Options.QuickFirstFailingByteMethod)
+					return success;
 
-			_isBatchMode = false;
-			return IsSuccess;
+				success = VerifyTestFiles();
+				if (Options.StopProcessingOnFailure && !success)
+					return success;
+
+				if (TotalGeneratedTestFileBytes != TotalBytesVerified)
+				{
+					success = false;
+					IsSuccess = false;
+					string message = Strings.TotalBytesVerifiedMismatch
+						.Replace("{TotalGeneratedTestFileBytes}", $"{TotalGeneratedTestFileBytes:n0}")
+						.Replace("{TotalBytesVerified}", $"{TotalBytesVerified:n0}");
+					OnException?.Invoke(this, new Exception(message));
+				}
+				if (Options.StopProcessingOnFailure && !success)
+					return success;
+
+				return IsSuccess;
+			}
+			finally
+			{
+				_isBatchMode = false;
+			}
 		}
 
 		public bool GenerateTestFiles()
@@ -248,7 +260,7 @@ namespace KrahmerSoft.MediaTesterLib
 							long writeBytesPerSecond;
 							if (dataBlockSize == DATA_BLOCK_SIZE)
 							{
-								writeBytesPerSecond = (long) ((double) dataBlockSize / stopwatch.Elapsed.TotalSeconds);
+								writeBytesPerSecond = ToBytesPerSecond(dataBlockSize, stopwatch);
 								lastWriteBytesPerSecond = writeBytesPerSecond;
 							}
 							else
@@ -272,9 +284,10 @@ namespace KrahmerSoft.MediaTesterLib
 			}
 			catch (Exception ex)
 			{
+				string failedTestFilePath = testFilePath;
 				testFilePath = null;
 				IsSuccess = false;
-				OnException?.Invoke(this, new Exception(Strings.UnableToOpenFileForWriting.Replace("{testFilePath}", testFilePath), ex));
+				OnException?.Invoke(this, new Exception(Strings.UnableToOpenFileForWriting.Replace("{testFilePath}", failedTestFilePath), ex));
 			}
 
 			return testFilePath;
@@ -399,7 +412,7 @@ namespace KrahmerSoft.MediaTesterLib
 					return success;
 
 				if (TotalBytesVerified + TotalBytesFailed >= Options.MaxBytesToTest)
-					return success; // The requested number of bytes has been verified
+					return allFilesSuccess && success; // The requested number of bytes has been verified
 			}
 
 			return allFilesSuccess;
@@ -457,8 +470,9 @@ namespace KrahmerSoft.MediaTesterLib
 							AfterVerifyBlock?.Invoke(this, absoluteDataBlockIndex, absoluteDataByteIndex, testFilePath, readBytesPerSecond, blockBytesVerified, blockBytesFailed, (long) _averageVerifyBytesPerSecond);
 							lastElapsedSeconds = elapsedSeconds;
 						}
-						catch //(Exception ex)
+						catch (Exception ex)
 						{
+							OnException?.Invoke(this, new Exception(Strings.UnableToReadFileBlock.Replace("{testFilePath}", testFilePath), ex));
 							success = false;
 							IsSuccess &= success;
 							long exceptionBlockBytesFailed = fileReader.Length - (dataBlockIndex * DATA_BLOCK_SIZE);
@@ -519,23 +533,8 @@ namespace KrahmerSoft.MediaTesterLib
 
 		private bool VerifyTestFileDataBlock(FileStream fileReader, int fileIndex, int dataBlockIndex, out int bytesVerified, out int bytesFailed, out long readBytesPerSecond)
 		{
-			byte[] knownGoodDataBlock = null;
-			var thread = new Thread(() =>
-			{
-				knownGoodDataBlock = GenerateDataBlock(fileIndex, dataBlockIndex, DATA_BLOCK_SIZE);
-			})
-			{
-				IsBackground = true
-			};
-			thread.Start();
-
 			var dataBlock = ReadDataBlock(fileReader, dataBlockIndex, out readBytesPerSecond);
-			while (thread.ThreadState == System.Threading.ThreadState.Running)
-			{
-				Thread.Sleep(10);
-			}
-
-			return VerifyDataBlock(dataBlock, fileIndex, dataBlockIndex, out bytesVerified, out bytesFailed, knownGoodDataBlock: knownGoodDataBlock);
+			return VerifyDataBlock(dataBlock, fileIndex, dataBlockIndex, out bytesVerified, out bytesFailed);
 		}
 
 		private byte[] ReadDataBlock(FileStream fileReader, int dataBlockIndex, out long readBytesPerSecond)
@@ -554,7 +553,7 @@ namespace KrahmerSoft.MediaTesterLib
 			stopwatch.Start();
 			int readBytes = fileReader.Read(dataBlock, 0, dataBlock.Length);
 			stopwatch.Stop();
-			readBytesPerSecond = (long) ((double) readBytes / stopwatch.Elapsed.TotalSeconds);
+			readBytesPerSecond = ToBytesPerSecond(readBytes, stopwatch);
 
 			if (readBytes != dataBlock.Length)
 			{
@@ -570,13 +569,6 @@ namespace KrahmerSoft.MediaTesterLib
 			bytesFailed = 0;
 			if (knownGoodDataBlock == null || knownGoodDataBlock.Length != dataBlock.Length)
 				knownGoodDataBlock = GenerateDataBlock(fileIndex, dataBlockIndex, dataBlock.Length);
-
-			if (dataBlock.Length > knownGoodDataBlock.Length)
-			{
-				bytesFailed = dataBlock.Length;
-				SetFirstFailingByteIndex(GetAbsoluteDataByteIndex(fileIndex, dataBlockIndex));
-				return false;
-			}
 
 			for (int i = 0; i < dataBlock.Length; i++)
 			{
@@ -633,6 +625,12 @@ namespace KrahmerSoft.MediaTesterLib
 			var rand = new Random(GetDataBlockSeed(absoluteDataBlockIndex));
 			rand.NextBytes(dataBlock);
 			return dataBlock;
+		}
+
+		private static long ToBytesPerSecond(long bytes, Stopwatch stopwatch)
+		{
+			double seconds = stopwatch.Elapsed.TotalSeconds;
+			return seconds <= 0.0001 ? 0 : (long) (bytes / seconds);
 		}
 
 		private static int GetDataBlockSeed(long absoluteDataBlockIndex)
