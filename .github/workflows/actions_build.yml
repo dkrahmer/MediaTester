@@ -42,7 +42,7 @@ jobs:
 #        cd "$GITHUB_WORKSPACE"
 #        ./build.sh --automation-mode --test-framework
 #
-#    - name: Run unit tests for .NET Core App v3.1
+#    - name: Run unit tests for .NET 10.0
 #      run:  |
 #        cd "$GITHUB_WORKSPACE"
 #        ./build.sh --automation-mode --test-core
