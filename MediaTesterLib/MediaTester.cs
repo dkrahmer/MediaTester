@@ -98,7 +98,7 @@ namespace KrahmerSoft.MediaTesterLib
 				success = false;
 				IsSuccess &= false;
 				string message = Strings.TotalBytesVerifiedMismatch
-					.Replace("{TotalBytesVerified}", $"{TotalGeneratedTestFileBytes:n0}")
+					.Replace("{TotalGeneratedTestFileBytes}", $"{TotalGeneratedTestFileBytes:n0}")
 					.Replace("{TotalBytesVerified}", $"{TotalBytesVerified:n0}");
 				OnException(this, new Exception(message));
 			}
