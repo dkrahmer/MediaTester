@@ -37,15 +37,10 @@ jobs:
         cd "$GITHUB_WORKSPACE"
         ./build.sh --automation-mode --msbuild-path MSBuild.exe --build
 
-#    - name: Run unit tests for .NET Framework v4.6.2
-#      run:  |
-#        cd "$GITHUB_WORKSPACE"
-#        ./build.sh --automation-mode --test-framework
-#
-#    - name: Run unit tests for .NET 10.0
-#      run:  |
-#        cd "$GITHUB_WORKSPACE"
-#        ./build.sh --automation-mode --test-core
+    - name: Run unit tests
+      run:  |
+        cd "$GITHUB_WORKSPACE"
+        dotnet test MediaTesterTests/MediaTesterTests.csproj --configuration Release
 
     - name: Get assembly versions
       shell: pwsh

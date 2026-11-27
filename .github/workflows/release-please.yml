@@ -65,11 +65,22 @@ jobs:
           PATHS='${{ needs.release-please.outputs.paths_released }}'
           echo "Released components: $PATHS"
 
+          if [[ -z "$PATHS" || "$PATHS" == "null" ]]; then
+            echo "release-please reported a release but no component paths." >&2
+            exit 1
+          fi
+
+          # The output is a JSON array; match whole element names instead of
+          # grepping for a quoted substring of the text.
+          released() {
+            jq -e --arg path "$1" 'index($path) != null' <<< "$PATHS" > /dev/null
+          }
+
           version_of() {
             sed -n 's:.*<Version>\(.*\)</Version>.*:\1:p' "$1" | head -1
           }
 
-          if grep -q '"MediaTesterGui"' <<< "$PATHS"; then
+          if released MediaTesterGui; then
             tag="MediaTesterGui-v$(version_of MediaTesterGui/MediaTesterGui.csproj)"
             # Renamed so the README's releases/latest/download/MediaTester.exe link keeps working.
             gh release upload "$tag" "_output/MediaTesterGui/MediaTesterGui.exe#MediaTester.exe" --clobber
@@ -77,7 +88,7 @@ jobs:
             gh release edit "$tag" --latest
           fi
 
-          if grep -q '"MediaTesterCli"' <<< "$PATHS"; then
+          if released MediaTesterCli; then
             tag="MediaTesterCli-v$(version_of MediaTesterCli/MediaTesterCli.csproj)"
             # The CLI assembly is also named MediaTester.exe; rename to avoid a name clash.
             gh release upload "$tag" "_output/MediaTesterCli/MediaTester.exe#MediaTesterCli.exe" --clobber
