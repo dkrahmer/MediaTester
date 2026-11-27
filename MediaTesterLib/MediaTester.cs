@@ -133,13 +133,18 @@ namespace KrahmerSoft.MediaTesterLib
 					Options.MaxBytesToTest = GetAvailableBytes();
 				}
 
-				int lastFileIndex = (int) ((Options.MaxBytesToTest + FILE_SIZE - 1) / FILE_SIZE) - 1;
-				for (int testFileIndex = 0; testFileIndex <= lastFileIndex; testFileIndex++)
+				for (int testFileIndex = 0; TotalGeneratedTestFileBytes < Options.MaxBytesToTest; testFileIndex++)
 				{
 					CancellationToken.ThrowIfCancellationRequested();
 
-					string testFilePath = GenerateTestFile(testFileIndex, FILE_SIZE, out int actualTestFileSize);
+					// Never write past the requested size: only the last file gets a partial block
+					// count, so testing 100 MB no longer writes a full 1 GiB file.
+					long remainingBytes = Options.MaxBytesToTest - TotalGeneratedTestFileBytes;
+					int testFileSize = remainingBytes > FILE_SIZE ? FILE_SIZE : (int) remainingBytes;
+					string testFilePath = GenerateTestFile(testFileIndex, testFileSize, out int actualTestFileSize);
 					TotalGeneratedTestFileBytes += actualTestFileSize;
+					if (actualTestFileSize <= 0)
+						break; // The device has no room left, so there is nothing more to generate.
 					if (Options.QuickTestAfterEachFile && testFilePath != null)
 					{
 						int checkIndex = 0;
@@ -203,29 +208,23 @@ namespace KrahmerSoft.MediaTesterLib
 			if (File.Exists(testFilePath))
 			{
 				var fileInfo = new FileInfo(testFilePath);
-				if (fileInfo.Length > FILE_SIZE)
+				if (fileInfo.Length == actualTestFileSize)
 				{
-					// Overwrite the file
+					// The file is already the size this run needs. Leaving in place.
+					TotalBytesWritten += fileInfo.Length;
+					return testFilePath;
 				}
-				else if (fileInfo.Length == FILE_SIZE || actualTestFileSize == 0)
+
+				if (actualTestFileSize == 0)
 				{
-					// File already exists. Leaving in place.
+					// The device is full: nothing can be written, but the existing data
+					// can still be verified.
 					actualTestFileSize = (int) fileInfo.Length;
 					TotalBytesWritten += fileInfo.Length;
 					return testFilePath;
 				}
-				else if (actualTestFileSize <= fileInfo.Length)
-				{
-					// File already exists but needs to be bigger.
-					if (freeSpace < FILE_SIZE)
-					{
-						actualTestFileSize += (int) freeSpace;
-						if (actualTestFileSize > FILE_SIZE)
-							actualTestFileSize = FILE_SIZE;
-					}
-					if (actualTestFileSize > FILE_SIZE || freeSpace > FILE_SIZE)
-						actualTestFileSize = FILE_SIZE;
-				}
+
+				// Any other size is replaced below so the file matches this run's size.
 			}
 
 			try

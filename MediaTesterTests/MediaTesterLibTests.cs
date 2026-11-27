@@ -265,6 +265,29 @@ namespace MediaTesterTests
 		}
 
 		[Fact]
+		public void GenerateTestFilesWritesNoMoreThanTheRequestedBytes()
+		{
+			Options options = CreateOptions();
+			options.QuickTestAfterEachFile = false;
+			options.MaxBytesToTest = MediaTester.DATA_BLOCK_SIZE + 1024;
+			var tester = new MediaTester(options);
+
+			Assert.True(tester.GenerateTestFiles());
+
+			// A request smaller than FILE_SIZE is a single file cut to the requested size,
+			// not a whole 1 GiB file. The last block holds the 1024 byte remainder.
+			Assert.Equal(options.MaxBytesToTest, tester.TotalGeneratedTestFileBytes);
+			Assert.Equal(options.MaxBytesToTest, tester.TotalBytesWritten);
+
+			FileInfo[] files = new DirectoryInfo(tester.GetTestDirectory()).GetFiles();
+			Assert.Single(files);
+			Assert.Equal(options.MaxBytesToTest, files[0].Length);
+
+			Assert.True(tester.VerifyTestFiles());
+			Assert.Equal(options.MaxBytesToTest, tester.TotalBytesVerified);
+		}
+
+		[Fact]
 		public void VerifyAcceptsValidData()
 		{
 			WriteValidTestFile();
