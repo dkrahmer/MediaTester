@@ -181,6 +181,15 @@ namespace KrahmerSoft.MediaTesterLib
 					}
 				}
 
+				if (TotalGeneratedTestFileBytes == 0)
+				{
+					// Nothing was written and there is no earlier data to verify, so the test
+					// did no work at all. A media test that tested nothing must not pass.
+					IsSuccess = false;
+					OnException?.Invoke(this, new Exception(Strings.NotEnoughFreeSpaceToWriteTestFiles));
+					return false;
+				}
+
 				return IsSuccess;
 			}
 			catch (OperationCanceledException)
@@ -203,9 +212,18 @@ namespace KrahmerSoft.MediaTesterLib
 				actualTestFileSize = (int) freeSpace;
 
 			string testFilePath = GetTestFilePath(testFileIndex);
+			bool testFileExists = File.Exists(testFilePath);
+
+			if (actualTestFileSize == 0 && !testFileExists)
+			{
+				// The device is full and this file does not exist yet, so there is nothing
+				// to write or verify here. Leave no empty placeholder file behind.
+				return null;
+			}
+
 			Directory.CreateDirectory(GetTestDirectory());
 
-			if (File.Exists(testFilePath))
+			if (testFileExists)
 			{
 				var fileInfo = new FileInfo(testFilePath);
 				if (fileInfo.Length == actualTestFileSize)

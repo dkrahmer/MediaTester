@@ -311,6 +311,47 @@ namespace MediaTesterTests
 			Assert.Equal(0, tester.TotalBytesFailed);
 		}
 
+		[Fact]
+		public void GenerateTestFilesSucceedsWithExistingDataWhenTheDeviceIsFull()
+		{
+			Options options = CreateOptions();
+			options.QuickTestAfterEachFile = false;
+			WriteValidTestFile();
+			options.MaxBytesToTest = MediaTester.DATA_BLOCK_SIZE * 2;
+			var tester = new FullDeviceMediaTester(options);
+
+			// The device is full, so only the file left by the earlier run can be tested.
+			// Verifying that data is still a real test and must pass.
+			Assert.True(tester.FullTest());
+			Assert.True(tester.IsSuccess);
+			Assert.Equal(MediaTester.DATA_BLOCK_SIZE, tester.TotalGeneratedTestFileBytes);
+			Assert.Equal(MediaTester.DATA_BLOCK_SIZE, tester.TotalBytesVerified);
+		}
+
+		[Fact]
+		public void GenerateTestFilesFailsOnAFullDeviceWithNothingToVerify()
+		{
+			Options options = CreateOptions();
+			options.QuickTestAfterEachFile = false;
+			options.MaxBytesToTest = MediaTester.DATA_BLOCK_SIZE;
+			var tester = new FullDeviceMediaTester(options);
+
+			int exceptionsReported = 0;
+			tester.OnException += (sender, exception) => exceptionsReported++;
+
+			// Nothing can be written and there are no earlier test files, so the test
+			// did no work at all and must not pass.
+			Assert.False(tester.FullTest());
+			Assert.False(tester.IsSuccess);
+			Assert.Equal(1, exceptionsReported);
+			Assert.Equal(0, tester.TotalGeneratedTestFileBytes);
+			Assert.Equal(0, tester.TotalBytesWritten);
+			Assert.Equal(0, tester.TotalBytesVerified);
+
+			// No empty placeholder file or test directory is left behind.
+			Assert.False(Directory.Exists(tester.GetTestDirectory()));
+		}
+
 		private sealed class FullDeviceMediaTester : MediaTester
 		{
 			public FullDeviceMediaTester(Options options) : base(options)

@@ -61,6 +61,15 @@ namespace KrahmerSoft.MediaTesterLib {
         }
         
         /// <summary>
+        ///   Looks up a localized string similar to There is not enough free space on the device to write any test data..
+        /// </summary>
+        internal static string NotEnoughFreeSpaceToWriteTestFiles {
+            get {
+                return ResourceManager.GetString("NotEnoughFreeSpaceToWriteTestFiles", resourceCulture);
+            }
+        }
+        
+        /// <summary>
         ///   Looks up a localized string similar to A target directory is required..
         /// </summary>
         internal static string TestDirectoryRequired {
