@@ -288,6 +288,42 @@ namespace MediaTesterTests
 		}
 
 		[Fact]
+		public void GenerateTestFilesCountsOnlyTheRequestedBytesWhenTheDeviceIsFull()
+		{
+			Options options = CreateOptions();
+			options.QuickTestAfterEachFile = false;
+
+			// An earlier run left a full block on the device, and this run asks for less.
+			string existingFilePath = WriteValidTestFile();
+			options.MaxBytesToTest = MediaTester.DATA_BLOCK_SIZE / 2;
+			var tester = new FullDeviceMediaTester(options);
+
+			// The file cannot be written because the device reports no free space, so it is
+			// reused; counting its old length would exceed MaxBytesToTest and make the
+			// generated and verified byte counts disagree.
+			Assert.True(tester.FullTest());
+			Assert.True(tester.IsSuccess);
+
+			Assert.Equal(options.MaxBytesToTest, tester.TotalGeneratedTestFileBytes);
+			Assert.Equal(options.MaxBytesToTest, tester.TotalBytesWritten);
+			Assert.Equal(options.MaxBytesToTest, new FileInfo(existingFilePath).Length);
+			Assert.Equal(options.MaxBytesToTest, tester.TotalBytesVerified);
+			Assert.Equal(0, tester.TotalBytesFailed);
+		}
+
+		private sealed class FullDeviceMediaTester : MediaTester
+		{
+			public FullDeviceMediaTester(Options options) : base(options)
+			{
+			}
+
+			protected override long GetFreeBytesForWriting()
+			{
+				return 0; // The device is full, but existing test files can still be read.
+			}
+		}
+
+		[Fact]
 		public void VerifyAcceptsValidData()
 		{
 			WriteValidTestFile();

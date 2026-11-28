@@ -197,7 +197,7 @@ namespace KrahmerSoft.MediaTesterLib
 
 		private string GenerateTestFile(int testFileIndex, int testFileSize, out int actualTestFileSize)
 		{
-			long freeSpace = GetAvailableBytes(actual: true);
+			long freeSpace = GetFreeBytesForWriting();
 			actualTestFileSize = testFileSize;
 			if (actualTestFileSize > freeSpace)
 				actualTestFileSize = (int) freeSpace;
@@ -218,7 +218,17 @@ namespace KrahmerSoft.MediaTesterLib
 				if (actualTestFileSize == 0)
 				{
 					// The device is full: nothing can be written, but the existing data
-					// can still be verified.
+					// can still be verified. Shrink an oversized file so it holds exactly
+					// the bytes this run would have written; shrinking needs no free space,
+					// and it keeps the generated and verified byte counts equal.
+					if (fileInfo.Length > testFileSize)
+					{
+						using (var file = new FileStream(testFilePath, FileMode.Open, FileAccess.Write, FileShare.Read))
+							file.SetLength(testFileSize);
+
+						fileInfo.Refresh();
+					}
+
 					actualTestFileSize = (int) fileInfo.Length;
 					TotalBytesWritten += fileInfo.Length;
 					return testFilePath;
@@ -235,7 +245,7 @@ namespace KrahmerSoft.MediaTesterLib
 				using (var fileWriter = new BinaryWriter(file))
 				{
 					// Check if the free space changed after creating the file
-					freeSpace = GetAvailableBytes(actual: true);
+					freeSpace = GetFreeBytesForWriting();
 					if (actualTestFileSize > freeSpace)
 						actualTestFileSize = (int) freeSpace; // Adding a directory or file to the FAT can decrease available space.
 
@@ -411,6 +421,15 @@ namespace KrahmerSoft.MediaTesterLib
 		private long GetAvailableBytes(bool actual = false)
 		{
 			return GetAvailableBytes(GetTestDirectory(), out _, actual: actual);
+		}
+
+		/// <summary>
+		/// The number of bytes the target device currently reports as free. Virtual so a
+		/// test can simulate a full device instead of needing a real one.
+		/// </summary>
+		protected virtual long GetFreeBytesForWriting()
+		{
+			return GetAvailableBytes(actual: true);
 		}
 
 		private int GetLastDataBlockIndex(int testFileSize)
